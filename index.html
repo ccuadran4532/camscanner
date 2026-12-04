@@ -31,7 +31,10 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 /* home */
 .large{padding:calc(var(--sat) + 22px) 20px 8px}
 .large h1{margin:0;font-size:34px;font-weight:700;letter-spacing:-.02em}
-.large input{margin-top:4px;width:100%;border:0;background:none;font:inherit;font-size:15px;color:var(--mute);outline:none;padding:2px 0}
+.nameBox{margin-top:10px;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:0 12px}
+.nameBox:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.18)}
+.nameBox span{color:var(--blue);font-size:17px}
+.large input{width:100%;border:0;background:none;font:inherit;font-size:17px;font-weight:500;color:var(--ink);outline:none;padding:11px 0;min-width:0}
 #grid{flex:1;overflow:auto;padding:12px 20px 150px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:16px;align-content:start}
 .thumb{position:relative;background:var(--card);border-radius:12px;aspect-ratio:3/4;box-shadow:0 1px 3px rgba(0,0,0,.12);overflow:hidden;padding:0}
 .thumb img{width:100%;height:100%;object-fit:contain;display:block}
@@ -79,7 +82,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .rowMain b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rowMain small{color:var(--mute);font-size:13px}
 .rowMain.cur b::after{content:' · actual';color:var(--blue);font-weight:500;font-size:13px}
-.rbtn{padding:10px;color:var(--blue);font-size:14px}.rbtn.del{color:var(--red)}
+.rbtn{padding:10px 6px;color:var(--blue);font-size:14px}.rbtn.del{color:var(--red)}
 #histEmpty{text-align:center;color:var(--mute);padding:60px 20px;display:none}
 /* toast */
 #toast{position:fixed;left:50%;bottom:calc(var(--sab) + 110px);transform:translate(-50%,20px);background:rgba(29,29,31,.92);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:90%;text-align:center}
@@ -92,7 +95,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <!-- INICIO -->
 <div id="home" class="view active">
-  <div class="large"><div class="topRow"><h1>Escanea todo</h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><input id="docName" value="Documento" aria-label="Nombre del documento" spellcheck="false"></div>
+  <div class="large"><div class="topRow"><h1>Escanea todo</h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
   <div id="grid"></div>
   <div id="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -178,7 +181,7 @@ const DB={
 };
 const rec=p=>({id:p.id,docId:p.docId,blob:p.blob,order:p.order});
 const fmtDate=t=>new Date(t).toLocaleString('es-CL',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
-function newDocObj(){const t=Date.now();return{id:'d'+t+Math.random().toString(36).slice(2,5),name:'Escaneo '+fmtDate(t),created:t,updated:t}}
+function newDocObj(){const t=Date.now();return{id:'d'+t+Math.random().toString(36).slice(2,5),name:'Documento '+new Date(t).toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),created:t,updated:t}}
 async function saveDoc(){cur.updated=Date.now();await DB.put('docs',cur)}
 function setCur(d){cur=d;pages=byDoc[d.id]||(byDoc[d.id]=[]);$('#docName').value=cur.name;try{localStorage.setItem('escanea_cur',d.id)}catch(e){}render()}
 async function newDoc(){const d=newDocObj();docs.unshift(d);byDoc[d.id]=[];await DB.put('docs',d);setCur(d)}
@@ -533,7 +536,8 @@ async function exportPdf(list,nm){
 }
 
 /* ---------- historial ---------- */
-$('#docName').onchange=async()=>{cur.name=$('#docName').value.trim()||('Escaneo '+fmtDate(cur.created));$('#docName').value=cur.name;await saveDoc()};
+$('#docName').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
+$('#docName').onchange=async()=>{cur.name=$('#docName').value.trim()||('Documento '+new Date(cur.created).toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}));$('#docName').value=cur.name;await saveDoc()};
 $('#btnNew').onclick=async()=>{if(!pages.length){toast('Ya estás en un escaneo nuevo');return}await newDoc();toast('Nuevo escaneo')};
 $('#btnHist').onclick=()=>{renderHist();show('hist')};
 $('#histBack').onclick=()=>show('home');
@@ -550,6 +554,8 @@ function renderHist(){
     const sm=document.createElement('small');sm.textContent=fmtDate(d.updated)+' · '+ps.length+(ps.length==1?' página':' páginas');
     tx.append(b,sm);m.append(im,tx);m.onclick=()=>{setCur(d);show('home')};
     const pdf=document.createElement('button');pdf.className='rbtn';pdf.textContent='PDF';pdf.disabled=!ps.length;pdf.onclick=()=>exportPdf(ps,d.name);
+    const ren=document.createElement('button');ren.className='rbtn';ren.textContent='Renombrar';
+    ren.onclick=async()=>{const n=prompt('Nombre del documento',d.name);if(n===null)return;d.name=n.trim()||d.name;d.updated=Date.now();await DB.put('docs',d);if(d===cur)$('#docName').value=d.name;renderHist()};
     const del=document.createElement('button');del.className='rbtn del';del.textContent='Borrar';
     del.onclick=async()=>{
       if(!confirm('¿Borrar "'+d.name+'" y sus '+ps.length+' páginas?'))return;
@@ -558,7 +564,7 @@ function renderHist(){
       if(d===cur){docs.length?setCur(docs.slice().sort((a,b)=>b.updated-a.updated)[0]):await newDoc()}
       renderHist();
     };
-    row.append(m,pdf,del);l.appendChild(row);
+    row.append(m,ren,pdf,del);l.appendChild(row);
   });
 }
 
