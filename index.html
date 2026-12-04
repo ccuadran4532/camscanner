@@ -63,7 +63,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;padding:12px}
 #editCanvas{touch-action:none;display:block;border-radius:4px}
 #prevCanvas{display:block;max-width:100%;max-height:100%;box-shadow:0 4px 24px rgba(0,0,0,.18);background:#fff}
-.tools{display:flex;gap:10px;justify-content:center;padding:10px 16px calc(var(--sab) + 14px)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 16px calc(var(--sab) + 14px)}
 .pill{padding:9px 16px;border-radius:99px;background:rgba(255,255,255,.14);font-size:15px}
 .light .pill,#filt .pill{background:#e8e8ed}
 .pill.on{background:var(--blue)!important;color:#fff}
@@ -71,6 +71,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hint{text-align:center;color:#a1a1a6;font-size:13px;padding:0 20px 6px}
 /* visor */
 #viewImg{flex:1;min-height:0;width:100%;object-fit:contain;padding:12px}
+select.pill{max-width:60vw;border:0;appearance:none;-webkit-appearance:none;font:inherit;font-size:15px;color:#fff;background:var(--blue);padding:9px 14px}
+select.pill option{color:#000}
 /* historial */
 .topRow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .topBtns{display:flex;gap:6px;padding-top:6px}
@@ -125,7 +127,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="bar"><button class="link" id="editCancel">Cancelar</button><h2>Recortar</h2><button class="link" id="editNext"><b>Siguiente</b></button></div>
   <div class="stage" id="editStage"><canvas id="editCanvas"></canvas></div>
   <div class="hint">Arrastra las esquinas para ajustar el borde</div>
-  <div class="tools"><button class="pill" id="btnAuto">Detectar</button><button class="pill" id="btnFull">Imagen completa</button></div>
+  <div class="tools"><button class="pill" id="btnAuto">Detectar</button><button class="pill" id="btnFull">Completa</button><select class="pill" id="defFilter" aria-label="Filtro"></select></div>
 </div>
 
 <!-- FILTROS -->
@@ -157,7 +159,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <script>
 'use strict';
 const $=s=>document.querySelector(s);
-const MAXSRC=2400, MAXOUT=1800;
+const MAXSRC=3600, MAXOUT=2600;
 
 /* ---------- utilidades ---------- */
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)}
@@ -233,16 +235,32 @@ function orderCorners(p){ // TL,TR,BR,BL
   return [p[s.indexOf(Math.min(...s))],p[d.indexOf(Math.max(...d))],p[s.indexOf(Math.max(...s))],p[d.indexOf(Math.min(...d))]];
 }
 function insetCorners(W,H,f=.06){const a=W*f,b=H*f;return [{x:a,y:b},{x:W-a,y:b},{x:W-a,y:H-b},{x:a,y:H-b}]}
+function hull(pts){
+  pts=pts.slice().sort((a,b)=>a.x-b.x||a.y-b.y);
+  const cr=(o,a,b)=>(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+  const lo=[];for(const p of pts){while(lo.length>=2&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+  const up=[];for(let i=pts.length-1;i>=0;i--){const p=pts[i];while(up.length>=2&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
+  up.pop();lo.pop();return lo.concat(up);
+}
+function bestQuad(H){ // cuadrilátero de mayor área con vértices del casco convexo
+  if(H.length>44){const t=[];for(let i=0;i<44;i++)t.push(H[Math.floor(i*H.length/44)]);H=t}
+  const n=H.length;if(n<4)return null;let best=0,q=null;
+  const A=(a,b,c,d)=>Math.abs((a.x*b.y-b.x*a.y)+(b.x*c.y-c.x*b.y)+(c.x*d.y-d.x*c.y)+(d.x*a.y-a.x*d.y))/2;
+  for(let i=0;i<n-3;i++)for(let j=i+1;j<n-2;j++)for(let k=j+1;k<n-1;k++)for(let l=k+1;l<n;l++){
+    const ar=A(H[i],H[j],H[k],H[l]);if(ar>best){best=ar;q=[H[i],H[j],H[k],H[l]]}}
+  return q;
+}
 function detect(c){
-  const W=c.width,H=c.height,sc=Math.min(1,220/Math.max(W,H)),w=Math.max(8,Math.round(W*sc)),h=Math.max(8,Math.round(H*sc));
+  const W=c.width,H=c.height,sc=Math.min(1,320/Math.max(W,H)),w=Math.max(8,Math.round(W*sc)),h=Math.max(8,Math.round(H*sc));
   const s=mk(w,h),sx=s.getContext('2d');sx.drawImage(c,0,0,w,h);
   const d=sx.getImageData(0,0,w,h).data;let g=new Float32Array(w*h);
   for(let i=0;i<w*h;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
   g=boxBlur(g,w,h,2);
   const th=otsu(g);
   for(const bright of [true,false]){
-    const mask=new Uint8Array(w*h);for(let i=0;i<w*h;i++)mask[i]=(g[i]>th)===bright?1:0;
-    // componente conexa más grande
+    let mf=new Float32Array(w*h);for(let i=0;i<w*h;i++)mf[i]=(g[i]>th)===bright?1:0;
+    mf=boxBlur(mf,w,h,2); // abre: quita rebabas y manchas finas
+    const mask=new Uint8Array(w*h);for(let i=0;i<w*h;i++)mask[i]=mf[i]>.5?1:0;
     const seen=new Uint8Array(w*h);let best=null;
     for(let i=0;i<w*h;i++){
       if(!mask[i]||seen[i])continue;
@@ -256,14 +274,14 @@ function detect(c){
     }
     if(!best)continue;
     const frac=best.length/(w*h);
-    if(frac<.15||frac>.93)continue;
-    const pts=best.map(p=>({x:p%w,y:(p/w)|0}));
-    const q=orderCorners([0,1,2,3].map(()=>pts[0]).map((_,k)=>{
-      const f=[p=>p.x+p.y,p=>p.x-p.y,p=>-(p.x+p.y),p=>-(p.x-p.y)][k];
-      return pts.reduce((a,b)=>f(b)<f(a)?b:a)}));
-    return q.map(p=>({x:p.x/sc,y:p.y/sc}));
+    if(frac>.9)return insetCorners(W,H,.005); // el papel llena la foto: no recortar
+    if(frac<.15)continue;
+    const edge=[];for(const p of best){const x=p%w,y=(p/w)|0;if(x==0||y==0||x==w-1||y==h-1||!mask[p-1]||!mask[p+1]||!mask[p-w]||!mask[p+w])edge.push({x,y})}
+    const q=bestQuad(hull(edge));if(!q)continue;
+    // los vértices están en el borde del píxel: expandir medio píxel hacia afuera
+    return orderCorners(q).map(p=>({x:clamp((p.x+.5)/sc,0,W),y:clamp((p.y+.5)/sc,0,H)}));
   }
-  return insetCorners(W,H);
+  return insetCorners(W,H,.02);
 }
 
 /* ---------- corrección de perspectiva ---------- */
@@ -282,7 +300,7 @@ function homography(dst,src){ // mapea dst->src
 }
 function warp(srcC,q){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-  let w=Math.max(dist(q[0],q[1]),dist(q[3],q[2])),h=Math.max(dist(q[0],q[3]),dist(q[1],q[2]));
+  let w=(dist(q[0],q[1])+dist(q[3],q[2]))/2,h=(dist(q[0],q[3])+dist(q[1],q[2]))/2;
   const s=Math.min(1,MAXOUT/Math.max(w,h));w=Math.max(16,Math.round(w*s));h=Math.max(16,Math.round(h*s));
   const H=homography([{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}],q);
   const sw=srcC.width,sh=srcC.height,sd=srcC.getContext('2d').getImageData(0,0,sw,sh).data;
@@ -326,16 +344,23 @@ function applyFilter(base,bg,f){
     const k=255/Math.max(bg[p],40);
     let r=Math.min(1,d[i]*k/255),g=Math.min(1,d[i+1]*k/255),b=Math.min(1,d[i+2]*k/255);
     const l=.299*r+.587*g+.114*b;
-    if(f==='bw'){const v=sstep(.5,.78,l)*255;r=g=b=v}
-    else if(f==='gray'){const v=(l*.4+sstep(.15,.95,l)*.6)*255;r=g=b=v}
+    if(f==='bw'){const v=sstep(.55,.8,l)*255;r=g=b=v}
+    else if(f==='gray'){const v=sstep(.25,.9,l)*255;r=g=b=v}
     else if(f==='color'){const sat=1.35;
       r=clamp(l+(r-l)*sat,0,1);g=clamp(l+(g-l)*sat,0,1);b=clamp(l+(b-l)*sat,0,1);
       r=(r*.35+sstep(.05,.95,r)*.65)*255;g=(g*.35+sstep(.05,.95,g)*.65)*255;b=(b*.35+sstep(.05,.95,b)*.65)*255}
-    else{ // documento
-      r=(r*.5+sstep(.08,.97,r)*.5)*255;g=(g*.5+sstep(.08,.97,g)*.5)*255;b=(b*.5+sstep(.08,.97,b)*.5)*255}
+    else{ // documento: papel blanco limpio, texto oscuro nítido
+      r=sstep(.25,.9,r)*255;g=sstep(.25,.9,g)*255;b=sstep(.25,.9,b)*255}
     d[i]=r;d[i+1]=g;d[i+2]=b;
   }
+  sharpen(id,f==='bw'?.25:.45);
   ox.putImageData(id,0,0);return out;
+}
+function sharpen(id,a){
+  const w=id.width,h=id.height,s=id.data,o=new Uint8ClampedArray(s),w4=w*4;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w4+x*4;
+    for(let c=0;c<3;c++){const k=i+c;o[k]=s[k]+a*(4*s[k]-s[k-4]-s[k+4]-s[k-w4]-s[k+w4])}}
+  id.data.set(o);
 }
 function rotate(c,dir){
   const o=mk(c.height,c.width),x=o.getContext('2d');
@@ -353,8 +378,7 @@ async function buildPdf(list){
   for(let i=0;i<n;i++){
     const bmp=await createImageBitmap(list[i].blob),iw=bmp.width,ih=bmp.height;
     const bytes=new Uint8Array(await list[i].blob.arrayBuffer());
-    const land=iw>ih,PW=land?842:595,PH=land?595:842,m=0;
-    const sc=Math.min((PW-m*2)/iw,(PH-m*2)/ih),dw=iw*sc,dh=ih*sc,x=(PW-dw)/2,y=(PH-dh)/2;
+    const PW=595,PH=Math.round(595*ih/iw*100)/100,dw=PW,dh=PH,x=0,y=0;
     const pg=3+i*3,ct=pg+1,im=pg+2,cs=`q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
     offs[pg]=len;str(`${pg} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>\nendobj\n`);
     offs[ct]=len;str(`${ct} 0 obj\n<< /Length ${cs.length} >>\nstream\n${cs}\nendstream\nendobj\n`);
@@ -391,13 +415,13 @@ async function replacePage(i,blob){
 }
 
 /* ---------- flujo: cámara ---------- */
-let stream=null,fromCam=false;
+let stream=null,fromCam=false,nativeCam=false;
 async function openCamera(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#fileCam').click();return}
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
     $('#video').srcObject=stream;show('cam');try{await $('#video').play()}catch(e){}
-    fromCam=true;
+    fromCam=true;nativeCam=false;
   }catch(e){fromCam=false;if(!$('#cam').classList.contains('active'))$('#fileCam').click();else show('home')}
 }
 function closeCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('#video').srcObject=null}
@@ -414,10 +438,12 @@ $('#shutter').onclick=async()=>{
 /* ---------- flujo: importar ---------- */
 let queue=[];
 $('#btnImport').onclick=()=>$('#file').click();
-$('#fileCam').onchange=$('#file').onchange=async e=>{
+const onFiles=async e=>{
   queue=[...e.target.files];e.target.value='';
   if(queue.length)nextQueue();else if(!$('#cam').classList.contains('active'))show('home');
 };
+$('#file').onchange=e=>{nativeCam=false;onFiles(e)};
+$('#fileCam').onchange=e=>{nativeCam=true;onFiles(e)};
 async function nextQueue(){
   const f=queue.shift();
   if(!f){show('home');return}
@@ -425,7 +451,12 @@ async function nextQueue(){
   try{startEdit(await loadCanvas(f),-1)}catch(e){toast('No se pudo abrir la imagen');nextQueue()}
   busy(false);
 }
-function afterFlow(){if(queue.length)nextQueue();else if(fromCam){fromCam=false;openCamera()}else show('home')}
+function afterFlow(){
+  if(queue.length)nextQueue();
+  else if(fromCam){fromCam=false;openCamera()}
+  else if(nativeCam){show('home');$('#fileCam').click()}
+  else show('home');
+}
 
 /* ---------- flujo: recorte ---------- */
 let srcC=null,corners=[],scale=1,editIdx=-1,drag=-1;
@@ -468,8 +499,17 @@ window.addEventListener('resize',()=>{if($('#edit').classList.contains('active')
 let baseC=null,bgData=null,curFilter='doc',resultC=null;
 $('#editNext').onclick=async()=>{
   busy(true);await tick();
-  try{baseC=warp(srcC,corners);bgData=null;curFilter='doc';
-  buildChips();await runFilter();show('filt');requestAnimationFrame(drawPrev)}catch(e){toast('Error al procesar')}
+  try{
+    baseC=warp(srcC,corners);bgData=null;
+    if(editIdx<0){ // página nueva: se guarda directo y se sigue escaneando
+      curFilter=$('#defFilter').value;await runFilter();
+      const blob=await new Promise(r=>resultC.toBlob(r,'image/jpeg',.93));
+      await addPage(blob);srcC=baseC=resultC=null;
+      toast(pages.length+(pages.length==1?' página guardada':' páginas guardadas'));
+      busy(false);afterFlow();return;
+    }
+    curFilter='doc';buildChips();await runFilter();show('filt');requestAnimationFrame(drawPrev);
+  }catch(e){toast('Error al procesar')}
   busy(false);
 };
 function buildChips(){
@@ -492,7 +532,7 @@ $('#btnRotL').onclick=()=>rot(-1);$('#btnRotR').onclick=()=>rot(1);
 $('#filtBack').onclick=()=>{show('edit');layoutEdit()};
 $('#filtSave').onclick=async()=>{
   busy(true);await tick();
-  const blob=await new Promise(r=>resultC.toBlob(r,'image/jpeg',.88));
+  const blob=await new Promise(r=>resultC.toBlob(r,'image/jpeg',.93));
   if(editIdx>=0)await replacePage(editIdx,blob);else await addPage(blob);
   busy(false);srcC=baseC=resultC=null;toast(pages.length+(pages.length==1?' página':' páginas'));afterFlow();
 };
@@ -568,6 +608,10 @@ function renderHist(){
   });
 }
 
+/* filtro por defecto */
+(()=>{const sel=$('#defFilter');FILTERS.forEach(([k,n])=>{const o=document.createElement('option');o.value=k;o.textContent='Filtro: '+n;sel.appendChild(o)});
+  try{sel.value=localStorage.getItem('escanea_filtro')||'doc'}catch(e){}if(!sel.value)sel.value='doc';
+  sel.onchange=()=>{try{localStorage.setItem('escanea_filtro',sel.value)}catch(e){}}})();
 /* ---------- inicio ---------- */
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{
