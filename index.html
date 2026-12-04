@@ -73,6 +73,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #viewImg{flex:1;min-height:0;width:100%;object-fit:contain;padding:12px}
 select.pill{max-width:60vw;border:0;appearance:none;-webkit-appearance:none;font:inherit;font-size:15px;color:#fff;background:var(--blue);padding:9px 14px}
 select.pill option{color:#000}
+#liveCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#camHint{position:absolute;left:12px;right:12px;bottom:calc(var(--sab) + 128px);text-align:center;color:#fff;font-size:15px;font-weight:500;text-shadow:0 1px 5px #000a;pointer-events:none}
+#camBar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--sab) + 122px);width:120px;height:4px;background:#fff4;border-radius:9px;overflow:hidden;display:none}#camBar i{display:block;height:100%;width:0;background:#4da3ff}
 /* historial */
 .topRow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .topBtns{display:flex;gap:6px;padding-top:6px}
@@ -113,7 +116,9 @@ select.pill option{color:#000}
 <!-- CÁMARA -->
 <div id="cam" class="view dark">
   <video id="video" playsinline muted autoplay></video>
-  <div class="bar"><button class="link" id="camCancel" style="color:#fff">Cancelar</button><h2></h2><span style="width:70px"></span></div>
+  <canvas id="liveCanvas"></canvas>
+  <div id="camBar"><i></i></div><div id="camHint">Apunta al documento</div>
+  <div class="bar"><button class="link" id="camCancel" style="color:#fff">Cancelar</button><h2></h2><button class="link" id="autoBtn" style="color:#fff">Auto: sí</button></div>
   <div class="shutterRow">
     <button class="camSide" id="camImport">Galería</button>
     <button class="shutter" id="shutter" aria-label="Capturar"><i></i></button>
@@ -250,7 +255,8 @@ function bestQuad(H){ // cuadrilátero de mayor área con vértices del casco co
     const ar=A(H[i],H[j],H[k],H[l]);if(ar>best){best=ar;q=[H[i],H[j],H[k],H[l]]}}
   return q;
 }
-function detect(c){
+function detect(c){return detectRaw(c,false)}
+function detectRaw(c,live){
   const W=c.width,H=c.height,sc=Math.min(1,320/Math.max(W,H)),w=Math.max(8,Math.round(W*sc)),h=Math.max(8,Math.round(H*sc));
   const s=mk(w,h),sx=s.getContext('2d');sx.drawImage(c,0,0,w,h);
   const d=sx.getImageData(0,0,w,h).data;let g=new Float32Array(w*h);
@@ -274,14 +280,14 @@ function detect(c){
     }
     if(!best)continue;
     const frac=best.length/(w*h);
-    if(frac>.9)return insetCorners(W,H,.005); // el papel llena la foto: no recortar
+    if(frac>.9)return live?null:insetCorners(W,H,.005); // el papel llena la foto: no recortar
     if(frac<.15)continue;
     const edge=[];for(const p of best){const x=p%w,y=(p/w)|0;if(x==0||y==0||x==w-1||y==h-1||!mask[p-1]||!mask[p+1]||!mask[p-w]||!mask[p+w])edge.push({x,y})}
     const q=bestQuad(hull(edge));if(!q)continue;
     // los vértices están en el borde del píxel: expandir medio píxel hacia afuera
     return orderCorners(q).map(p=>({x:clamp((p.x+.5)/sc,0,W),y:clamp((p.y+.5)/sc,0,H)}));
   }
-  return insetCorners(W,H,.02);
+  return live?null:insetCorners(W,H,.02);
 }
 
 /* ---------- corrección de perspectiva ---------- */
@@ -320,40 +326,56 @@ function warp(srcC,q){
 }
 
 /* ---------- filtros ---------- */
-function estimateBg(c){ // iluminación de fondo (para quitar sombras)
+function estimateBg(c){ // iluminación y color del papel por canal (quita sombras y tinte)
   const w=c.width,h=c.height,sw=Math.max(8,Math.round(w/6)),sh=Math.max(8,Math.round(h/6));
   const s=mk(sw,sh),sx=s.getContext('2d');sx.drawImage(c,0,0,sw,sh);
-  const d=sx.getImageData(0,0,sw,sh).data;let g=new Float32Array(sw*sh);
-  for(let i=0;i<sw*sh;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
-  g=maxFilter(g,sw,sh,3);g=boxBlur(g,sw,sh,4);g=boxBlur(g,sw,sh,4);
-  const im=sx.createImageData(sw,sh);
-  for(let i=0;i<sw*sh;i++){im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=g[i];im.data[i*4+3]=255}
+  const d=sx.getImageData(0,0,sw,sh).data,im=sx.createImageData(sw,sh);
+  for(let ch=0;ch<3;ch++){
+    let g=new Float32Array(sw*sh);for(let i=0;i<sw*sh;i++)g[i]=d[i*4+ch];
+    g=maxFilter(g,sw,sh,3);g=boxBlur(g,sw,sh,4);g=boxBlur(g,sw,sh,4);
+    for(let i=0;i<sw*sh;i++)im.data[i*4+ch]=g[i];
+  }
+  for(let i=0;i<sw*sh;i++)im.data[i*4+3]=255;
   sx.putImageData(im,0,0);
   const u=mk(w,h),ux=u.getContext('2d');ux.imageSmoothingQuality='high';ux.drawImage(s,0,0,w,h);
-  const ud=ux.getImageData(0,0,w,h).data,out=new Uint8ClampedArray(w*h);
-  for(let i=0;i<w*h;i++)out[i]=ud[i*4];
+  const ud=ux.getImageData(0,0,w,h).data,out=new Uint8ClampedArray(w*h*3);
+  for(let i=0,j=0;i<w*h*4;i+=4,j+=3){out[j]=ud[i];out[j+1]=ud[i+1];out[j+2]=ud[i+2]}
   return out;
 }
 const sstep=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
-const FILTERS=[['doc','Documento'],['color','Color vivo'],['gray','Grises'],['bw','Blanco y negro'],['orig','Original']];
+const FILTERS=[['doc','Mágico'],['color','Color vivo'],['gray','Grises'],['bw','B/N'],['orig','Original']];
 function applyFilter(base,bg,f){
   const w=base.width,h=base.height,out=mk(w,h),ox=out.getContext('2d');
   if(f==='orig'){ox.drawImage(base,0,0);return out}
-  const id=base.getContext('2d').getImageData(0,0,w,h),d=id.data;
-  for(let i=0,p=0;i<d.length;i+=4,p++){
-    const k=255/Math.max(bg[p],40);
-    let r=Math.min(1,d[i]*k/255),g=Math.min(1,d[i+1]*k/255),b=Math.min(1,d[i+2]*k/255);
+  const id=base.getContext('2d').getImageData(0,0,w,h),d=id.data,n=w*h;
+  // 1) normalizar por el color/luz del papel (el papel pasa a blanco)
+  const hist=new Uint32Array(256);
+  for(let i=0,p=0;p<n;i+=4,p++){
+    const j=p*3;
+    const r=Math.min(255,d[i]*255/Math.max(bg[j],40)),g=Math.min(255,d[i+1]*255/Math.max(bg[j+1],40)),b=Math.min(255,d[i+2]*255/Math.max(bg[j+2],40));
+    d[i]=r;d[i+1]=g;d[i+2]=b;
+    if(p%5===0)hist[Math.round(.299*r+.587*g+.114*b)]++;
+  }
+  // 2) niveles adaptativos: el punto negro sale del propio documento
+  let acc=0,tot=0;for(let i=0;i<256;i++)tot+=hist[i];
+  let lo=0;for(let i=0;i<256;i++){acc+=hist[i];if(acc>=tot*.004){lo=i/255;break}}
+  lo=clamp(lo,.02,.5);const hi=.94;
+  for(let i=0;i<d.length;i+=4){
+    let r=clamp((d[i]/255-lo)/(hi-lo),0,1),g=clamp((d[i+1]/255-lo)/(hi-lo),0,1),b=clamp((d[i+2]/255-lo)/(hi-lo),0,1);
     const l=.299*r+.587*g+.114*b;
-    if(f==='bw'){const v=sstep(.55,.8,l)*255;r=g=b=v}
-    else if(f==='gray'){const v=sstep(.25,.9,l)*255;r=g=b=v}
-    else if(f==='color'){const sat=1.35;
+    if(f==='bw'){const v=sstep(.35,.62,l)*255;r=g=b=v}
+    else if(f==='gray'){const v=sstep(.1,.78,l)*255;r=g=b=v}
+    else if(f==='color'){const sat=1.3;
       r=clamp(l+(r-l)*sat,0,1);g=clamp(l+(g-l)*sat,0,1);b=clamp(l+(b-l)*sat,0,1);
-      r=(r*.35+sstep(.05,.95,r)*.65)*255;g=(g*.35+sstep(.05,.95,g)*.65)*255;b=(b*.35+sstep(.05,.95,b)*.65)*255}
-    else{ // documento: papel blanco limpio, texto oscuro nítido
-      r=sstep(.25,.9,r)*255;g=sstep(.25,.9,g)*255;b=sstep(.25,.9,b)*255}
+      r=sstep(.04,.85,r)*255;g=sstep(.04,.85,g)*255;b=sstep(.04,.85,b)*255}
+    else{ // Mágico: papel blanco, texto negro nítido, conserva el color de sellos y firmas
+      const m=Math.min(r,g,b),sat=clamp(l-m,0,1);
+      const v=sstep(.1,.78,l);
+      const k=clamp(sat*4,0,1); // zonas con color real (sello/firma azul) se conservan
+      r=((1-k)*v+k*sstep(.06,.85,r))*255;g=((1-k)*v+k*sstep(.06,.85,g))*255;b=((1-k)*v+k*sstep(.06,.85,b))*255}
     d[i]=r;d[i+1]=g;d[i+2]=b;
   }
-  sharpen(id,f==='bw'?.25:.45);
+  sharpen(id,f==='bw'?.3:.6);
   ox.putImageData(id,0,0);return out;
 }
 function sharpen(id,a){
@@ -419,21 +441,83 @@ let stream=null,fromCam=false,nativeCam=false;
 async function openCamera(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){$('#fileCam').click();return}
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:4096},height:{ideal:2160},frameRate:{ideal:30}},audio:false});
     $('#video').srcObject=stream;show('cam');try{await $('#video').play()}catch(e){}
-    fromCam=true;nativeCam=false;
+    try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?tr.getCapabilities():{};if(cp.focusMode&&cp.focusMode.includes('continuous'))await tr.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch(e){}
+    fromCam=true;nativeCam=false;startLive();
   }catch(e){fromCam=false;if(!$('#cam').classList.contains('active'))$('#fileCam').click();else show('home')}
 }
-function closeCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('#video').srcObject=null}
+function closeCamera(){liveOn=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('#video').srcObject=null}
 $('#btnScan').onclick=openCamera;
 $('#camCancel').onclick=()=>{closeCamera();fromCam=false;show('home')};
 $('#camDone').onclick=()=>{closeCamera();fromCam=false;show('home')};
 $('#camImport').onclick=()=>{closeCamera();fromCam=false;$('#file').click()};
-$('#shutter').onclick=async()=>{
-  const v=$('#video');if(!v.videoWidth)return;
+async function grabFrame(){ // foto a máxima resolución del sensor; si no se puede, un cuadro del video
+  try{
+    if(window.ImageCapture&&stream){
+      const ic=new ImageCapture(stream.getVideoTracks()[0]),opts={};
+      try{const cp=await ic.getPhotoCapabilities();if(cp.imageWidth&&cp.imageWidth.max)opts.imageWidth=cp.imageWidth.max;if(cp.imageHeight&&cp.imageHeight.max)opts.imageHeight=cp.imageHeight.max}catch(e){}
+      return await loadCanvas(await ic.takePhoto(opts));
+    }
+  }catch(e){}
+  return await loadCanvas($('#video'));
+}
+let capturing=false;
+async function capture(){
+  const v=$('#video');if(!v.videoWidth||capturing)return;capturing=true;
   $('#flash').classList.remove('on');void $('#flash').offsetWidth;$('#flash').classList.add('on');
-  const c=await loadCanvas(v);closeCamera();startEdit(c,-1);
-};
+  try{const c=await grabFrame();closeCamera();startEdit(c,-1)}catch(e){toast('No se pudo capturar')}
+  capturing=false;
+}
+$('#shutter').onclick=capture;
+
+/* ---- detección en vivo (como un escáner) ---- */
+let liveOn=false,liveQ=null,steadyT=0,autoCap=true;
+try{autoCap=localStorage.getItem('escanea_auto')!=='no'}catch(e){}
+function paintAuto(){$('#autoBtn').textContent='Auto: '+(autoCap?'sí':'no')}
+$('#autoBtn').onclick=()=>{autoCap=!autoCap;paintAuto();try{localStorage.setItem('escanea_auto',autoCap?'si':'no')}catch(e){}};
+paintAuto();
+const lc=mk(240,240),lx=lc.getContext('2d',{willReadFrequently:true});
+function quadArea(q){let a=0;for(let i=0;i<4;i++){const p=q[i],n=q[(i+1)%4];a+=p.x*n.y-n.x*p.y}return Math.abs(a)/2}
+function startLive(){
+  if(liveOn)return;liveOn=true;liveQ=null;steadyT=0;
+  const cv=$('#liveCanvas'),ctx=cv.getContext('2d'),v=$('#video'),hint=$('#camHint'),bar=$('#camBar'),bi=bar.firstChild;
+  const step=()=>{
+    if(!liveOn||!stream)return;
+    const vw=v.videoWidth,vh=v.videoHeight,dpr=window.devicePixelRatio||1,r=v.getBoundingClientRect();
+    if(cv.width!==Math.round(r.width*dpr)||cv.height!==Math.round(r.height*dpr)){cv.width=Math.round(r.width*dpr);cv.height=Math.round(r.height*dpr)}
+    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,r.width,r.height);
+    if(vw&&!capturing){
+      const sc=240/Math.max(vw,vh);lc.width=Math.max(8,Math.round(vw*sc));lc.height=Math.max(8,Math.round(vh*sc));
+      lx.drawImage(v,0,0,lc.width,lc.height);
+      let q=null;try{q=detectRaw(lc,true)}catch(e){}
+      if(q&&quadArea(q)<lc.width*lc.height*.2)q=null;
+      if(q){q=q.map(p=>({x:p.x/lc.width,y:p.y/lc.height}))}
+      const now=performance.now();
+      if(q){
+        if(liveQ){ // suavizado
+          const mv=Math.max(...q.map((p,i)=>Math.hypot(p.x-liveQ[i].x,p.y-liveQ[i].y)));
+          if(mv<.03){if(!steadyT)steadyT=now}else steadyT=0;
+          q=q.map((p,i)=>({x:liveQ[i].x*.4+p.x*.6,y:liveQ[i].y*.4+p.y*.6}));
+        }else steadyT=0;
+        liveQ=q;
+      }else{liveQ=null;steadyT=0}
+      if(liveQ){
+        const s=Math.max(r.width/vw,r.height/vh),ox=(r.width-vw*s)/2,oy=(r.height-vh*s)/2;
+        const P=liveQ.map(p=>({x:p.x*vw*s+ox,y:p.y*vh*s+oy}));
+        ctx.beginPath();P.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();
+        ctx.fillStyle='rgba(0,113,227,.22)';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#4da3ff';ctx.stroke();
+        P.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,7,0,7);ctx.fillStyle='#fff';ctx.fill()});
+        const held=steadyT?now-steadyT:0;
+        if(autoCap){hint.textContent=held?'Mantén firme…':'Documento detectado';bar.style.display=held?'block':'none';bi.style.width=Math.min(100,held/12)+'%';
+          if(held>1200){liveOn=false;bar.style.display='none';capture();return}}
+        else{hint.textContent='Documento detectado · toca el botón';bar.style.display='none'}
+      }else{hint.textContent='Apunta al documento';bar.style.display='none'}
+    }
+    setTimeout(step,140);
+  };
+  step();
+}
 
 /* ---------- flujo: importar ---------- */
 let queue=[];
