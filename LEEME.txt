@@ -1,0 +1,4 @@
+CamScanner v1
+PWA personal para escanear documentos y exportar PDF.
+App: https://ccuadran4532.github.io/camscanner/
+Instalar: Chrome > menu > Instalar app.
