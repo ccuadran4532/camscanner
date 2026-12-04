@@ -68,6 +68,19 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hint{text-align:center;color:#a1a1a6;font-size:13px;padding:0 20px 6px}
 /* visor */
 #viewImg{flex:1;min-height:0;width:100%;object-fit:contain;padding:12px}
+/* historial */
+.topRow{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.topBtns{display:flex;gap:6px;padding-top:6px}
+.chip{background:#e8e8ed;color:var(--blue);border-radius:99px;padding:7px 14px;font-size:15px;font-weight:500}
+#histList{flex:1;overflow:auto;padding:12px 16px calc(var(--sab) + 20px);display:flex;flex-direction:column;gap:10px}
+.row{display:flex;align-items:center;gap:6px;background:var(--card);border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.1);padding:8px}
+.rowMain{flex:1;min-width:0;display:flex;align-items:center;gap:12px;text-align:left}
+.rowMain img{width:52px;height:68px;object-fit:cover;border-radius:6px;background:#eee;flex:none}
+.rowMain b{display:block;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rowMain small{color:var(--mute);font-size:13px}
+.rowMain.cur b::after{content:' · actual';color:var(--blue);font-weight:500;font-size:13px}
+.rbtn{padding:10px;color:var(--blue);font-size:14px}.rbtn.del{color:var(--red)}
+#histEmpty{text-align:center;color:var(--mute);padding:60px 20px;display:none}
 /* toast */
 #toast{position:fixed;left:50%;bottom:calc(var(--sab) + 110px);transform:translate(-50%,20px);background:rgba(29,29,31,.92);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:90%;text-align:center}
 #toast.on{opacity:1;transform:translate(-50%,0)}
@@ -79,7 +92,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 
 <!-- INICIO -->
 <div id="home" class="view active">
-  <div class="large"><h1>Escanea todo</h1><input id="docName" value="Documento" aria-label="Nombre del documento" spellcheck="false"></div>
+  <div class="large"><div class="topRow"><h1>Escanea todo</h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><input id="docName" value="Documento" aria-label="Nombre del documento" spellcheck="false"></div>
   <div id="grid"></div>
   <div id="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -120,6 +133,12 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="tools"><button class="pill" id="btnRotL">⟲ Girar</button><button class="pill" id="btnRotR">Girar ⟳</button></div>
 </div>
 
+<!-- HISTORIAL -->
+<div id="hist" class="view">
+  <div class="bar"><button class="link" id="histBack">Atrás</button><h2>Historial</h2><span style="width:50px"></span></div>
+  <div id="histList"></div><div id="histEmpty">Aún no hay escaneos guardados.</div>
+</div>
+
 <!-- VISOR -->
 <div id="viewer" class="view dark">
   <div class="bar"><button class="link" id="vClose">Cerrar</button><h2 id="vTitle"></h2><button class="link" id="vDel" style="color:#ff6961">Eliminar</button></div>
@@ -146,17 +165,23 @@ function mk(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;r
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 
 /* ---------- almacenamiento (IndexedDB) ---------- */
-let pages=[]; // {id,blob,url,order}
+let pages=[],docs=[],cur=null,byDoc={};
 const DB={
   db:null,
-  open(){return new Promise((res,rej)=>{const r=indexedDB.open('escaner',1);
-    r.onupgradeneeded=()=>r.result.createObjectStore('pages',{keyPath:'id'});
+  open(){return new Promise((res,rej)=>{const r=indexedDB.open('escaner',2);
+    r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('pages'))d.createObjectStore('pages',{keyPath:'id'});if(!d.objectStoreNames.contains('docs'))d.createObjectStore('docs',{keyPath:'id'})};
     r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
-  tx(m){return this.db.transaction('pages',m).objectStore('pages')},
-  all(){return new Promise(r=>{if(!this.db)return r([]);try{const q=this.tx('readonly').getAll();q.onsuccess=()=>r(q.result);q.onerror=()=>r([])}catch(e){r([])}})},
-  put(p){return new Promise(r=>{if(!this.db)return r();try{const q=this.tx('readwrite').put({id:p.id,blob:p.blob,order:p.order});q.onsuccess=r;q.onerror=r}catch(e){r()}})},
-  del(id){return new Promise(r=>{if(!this.db)return r();try{const q=this.tx('readwrite').delete(id);q.onsuccess=r;q.onerror=r}catch(e){r()}})}
+  st(n,m){return this.db.transaction(n,m).objectStore(n)},
+  all(n){return new Promise(r=>{if(!this.db)return r([]);try{const q=this.st(n,'readonly').getAll();q.onsuccess=()=>r(q.result);q.onerror=()=>r([])}catch(e){r([])}})},
+  put(n,o){return new Promise(r=>{if(!this.db)return r();try{const q=this.st(n,'readwrite').put(o);q.onsuccess=r;q.onerror=r}catch(e){r()}})},
+  del(n,id){return new Promise(r=>{if(!this.db)return r();try{const q=this.st(n,'readwrite').delete(id);q.onsuccess=r;q.onerror=r}catch(e){r()}})}
 };
+const rec=p=>({id:p.id,docId:p.docId,blob:p.blob,order:p.order});
+const fmtDate=t=>new Date(t).toLocaleString('es-CL',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+function newDocObj(){const t=Date.now();return{id:'d'+t+Math.random().toString(36).slice(2,5),name:'Escaneo '+fmtDate(t),created:t,updated:t}}
+async function saveDoc(){cur.updated=Date.now();await DB.put('docs',cur)}
+function setCur(d){cur=d;pages=byDoc[d.id]||(byDoc[d.id]=[]);$('#docName').value=cur.name;try{localStorage.setItem('escanea_cur',d.id)}catch(e){}render()}
+async function newDoc(){const d=newDocObj();docs.unshift(d);byDoc[d.id]=[];await DB.put('docs',d);setCur(d)}
 
 /* ---------- carga de imagen ---------- */
 async function loadCanvas(src){ // File | Blob | HTMLVideoElement
@@ -354,12 +379,12 @@ function render(){
 }
 async function addPage(blob){
   const order=pages.length?Math.max(...pages.map(p=>p.order))+1:0;
-  const p={id:Date.now()+''+Math.random().toString(36).slice(2,6),blob,url:URL.createObjectURL(blob),order};
-  pages.push(p);await DB.put(p);render();
+  const p={id:Date.now()+''+Math.random().toString(36).slice(2,6),docId:cur.id,blob,url:URL.createObjectURL(blob),order};
+  pages.push(p);await DB.put('pages',rec(p));await saveDoc();render();
 }
 async function replacePage(i,blob){
   URL.revokeObjectURL(pages[i].url);pages[i].blob=blob;pages[i].url=URL.createObjectURL(blob);
-  await DB.put(pages[i]);render();
+  await DB.put('pages',rec(pages[i]));await saveDoc();render();
 }
 
 /* ---------- flujo: cámara ---------- */
@@ -481,7 +506,7 @@ $('#vPrev').onclick=()=>{vi=(vi-1+pages.length)%pages.length;showViewer()};
 $('#vNext').onclick=()=>{vi=(vi+1)%pages.length;showViewer()};
 $('#vDel').onclick=async()=>{
   if(!confirm('¿Eliminar esta página?'))return;
-  const p=pages.splice(vi,1)[0];URL.revokeObjectURL(p.url);await DB.del(p.id);render();showViewer();
+  const p=pages.splice(vi,1)[0];URL.revokeObjectURL(p.url);await DB.del('pages',p.id);await saveDoc();render();showViewer();
 };
 $('#vRescan').onclick=async()=>{
   busy(true);await tick();
@@ -489,10 +514,11 @@ $('#vRescan').onclick=async()=>{
 };
 
 /* ---------- exportar PDF ---------- */
-$('#btnPdf').onclick=async()=>{
-  if(!pages.length)return;busy(true);await tick();
+$('#btnPdf').onclick=()=>exportPdf(pages,$('#docName').value);
+async function exportPdf(list,nm){
+  if(!list.length)return;busy(true);await tick();
   try{
-    const blob=await buildPdf(pages),name=($('#docName').value.trim()||'Documento').replace(/[\\/:*?"<>|]/g,'_')+'.pdf';
+    const blob=await buildPdf(list),name=((nm||'').trim()||'Documento').replace(/[\\/:*?"<>|]/g,'_')+'.pdf';
     const file=new File([blob],name,{type:'application/pdf'});
     if(navigator.canShare&&navigator.canShare({files:[file]})&&/Android|iPhone|iPad/i.test(navigator.userAgent)){
       try{await navigator.share({files:[file],title:name})}catch(e){}
@@ -504,13 +530,50 @@ $('#btnPdf').onclick=async()=>{
     }
   }catch(e){toast('Error al crear el PDF')}
   busy(false);
-};
+}
+
+/* ---------- historial ---------- */
+$('#docName').onchange=async()=>{cur.name=$('#docName').value.trim()||('Escaneo '+fmtDate(cur.created));$('#docName').value=cur.name;await saveDoc()};
+$('#btnNew').onclick=async()=>{if(!pages.length){toast('Ya estás en un escaneo nuevo');return}await newDoc();toast('Nuevo escaneo')};
+$('#btnHist').onclick=()=>{renderHist();show('hist')};
+$('#histBack').onclick=()=>show('home');
+function renderHist(){
+  const l=$('#histList');l.innerHTML='';
+  const list=docs.filter(d=>(byDoc[d.id]||[]).length||d===cur).sort((a,b)=>b.updated-a.updated);
+  $('#histEmpty').style.display=list.length?'none':'block';
+  list.forEach(d=>{
+    const ps=byDoc[d.id]||[],row=document.createElement('div');row.className='row';
+    const m=document.createElement('button');m.className='rowMain'+(d===cur?' cur':'');
+    const im=document.createElement('img');if(ps[0])im.src=ps[0].url;im.alt='';
+    const tx=document.createElement('div');tx.style.minWidth='0';
+    const b=document.createElement('b');b.textContent=d.name;
+    const sm=document.createElement('small');sm.textContent=fmtDate(d.updated)+' · '+ps.length+(ps.length==1?' página':' páginas');
+    tx.append(b,sm);m.append(im,tx);m.onclick=()=>{setCur(d);show('home')};
+    const pdf=document.createElement('button');pdf.className='rbtn';pdf.textContent='PDF';pdf.disabled=!ps.length;pdf.onclick=()=>exportPdf(ps,d.name);
+    const del=document.createElement('button');del.className='rbtn del';del.textContent='Borrar';
+    del.onclick=async()=>{
+      if(!confirm('¿Borrar "'+d.name+'" y sus '+ps.length+' páginas?'))return;
+      for(const p of ps){URL.revokeObjectURL(p.url);await DB.del('pages',p.id)}
+      await DB.del('docs',d.id);docs=docs.filter(x=>x!==d);delete byDoc[d.id];
+      if(d===cur){docs.length?setCur(docs.slice().sort((a,b)=>b.updated-a.updated)[0]):await newDoc()}
+      renderHist();
+    };
+    row.append(m,pdf,del);l.appendChild(row);
+  });
+}
 
 /* ---------- inicio ---------- */
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 (async()=>{
-  try{await DB.open();pages=(await DB.all()).sort((a,b)=>a.order-b.order);pages.forEach(p=>p.url=URL.createObjectURL(p.blob))}catch(e){}
-  render();
+  try{
+    await DB.open();docs=await DB.all('docs');const all=(await DB.all('pages')).sort((a,b)=>a.order-b.order);
+    const orphans=all.filter(p=>!p.docId);
+    if(orphans.length){const d=newDocObj();d.name='Escaneo anterior';docs.push(d);await DB.put('docs',d);for(const p of orphans){p.docId=d.id;await DB.put('pages',rec(p))}}
+    all.forEach(p=>{p.url=URL.createObjectURL(p.blob);(byDoc[p.docId]||(byDoc[p.docId]=[])).push(p)});
+  }catch(e){}
+  let id=null;try{id=localStorage.getItem('escanea_cur')}catch(e){}
+  const start=docs.find(d=>d.id===id)||docs.slice().sort((a,b)=>b.updated-a.updated)[0];
+  if(start)setCur(start);else await newDoc();
 })();
 </script>
 </body>
