@@ -100,7 +100,7 @@ select.pill option{color:#000}
 
 <!-- INICIO -->
 <div id="home" class="view active">
-  <div class="large"><div class="topRow"><h1>Escanea todo <small id="ver" style="font-size:12px;color:var(--mute);font-weight:500">v11</small></h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
+  <div class="large"><div class="topRow"><h1>Escanea todo <small id="ver" style="font-size:12px;color:var(--mute);font-weight:500">v12</small></h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
   <div id="grid"></div>
   <div id="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -715,9 +715,11 @@ if('serviceWorker' in navigator){const had=!!navigator.serviceWorker.controller;
     if(orphans.length){const d=newDocObj();d.name='Escaneo anterior';docs.push(d);await DB.put('docs',d);for(const p of orphans){p.docId=d.id;await DB.put('pages',rec(p))}}
     all.forEach(p=>{p.url=URL.createObjectURL(p.blob);(byDoc[p.docId]||(byDoc[p.docId]=[])).push(p)});
   }catch(e){}
-  let id=null;try{id=localStorage.getItem('escanea_cur')}catch(e){}
-  const start=docs.find(d=>d.id===id)||docs.slice().sort((a,b)=>b.updated-a.updated)[0];
-  if(start)setCur(start);else await newDoc();
+  // siempre se abre con una hoja nueva en blanco; los escaneos anteriores quedan en el Historial
+  const empties=docs.filter(d=>!(byDoc[d.id]||[]).length);
+  for(const d of empties.slice(1)){await DB.del('docs',d.id);docs=docs.filter(x=>x!==d);delete byDoc[d.id]}
+  if(empties.length){const d=empties[0],t=Date.now();d.created=d.updated=t;d.name='Documento '+new Date(t).toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});await DB.put('docs',d);setCur(d)}
+  else await newDoc();
 })();
 </script>
 </body>
