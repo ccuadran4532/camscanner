@@ -100,7 +100,7 @@ select.pill option{color:#000}
 
 <!-- INICIO -->
 <div id="home" class="view active">
-  <div class="large"><div class="topRow"><h1>Escanea todo</h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
+  <div class="large"><div class="topRow"><h1>Escanea todo <small id="ver" style="font-size:12px;color:var(--mute);font-weight:500">v11</small></h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
   <div id="grid"></div>
   <div id="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -118,7 +118,7 @@ select.pill option{color:#000}
   <video id="video" playsinline muted autoplay></video>
   <canvas id="liveCanvas"></canvas>
   <div id="camBar"><i></i></div><div id="camHint">Apunta al documento</div>
-  <div class="bar"><button class="link" id="camCancel" style="color:#fff">Cancelar</button><h2></h2><button class="link" id="autoBtn" style="color:#fff">Auto: sí</button></div>
+  <div class="bar"><button class="link" id="camCancel" style="color:#fff">Cancelar</button><button class="link" id="hdBtn" style="color:#fff;font-weight:600">Cámara HD</button><button class="link" id="autoBtn" style="color:#fff">Auto: sí</button></div>
   <div class="shutterRow">
     <button class="camSide" id="camImport">Galería</button>
     <button class="shutter" id="shutter" aria-label="Capturar"><i></i></button>
@@ -359,23 +359,32 @@ function applyFilter(base,bg,f){
   // 2) niveles adaptativos: el punto negro sale del propio documento
   let acc=0,tot=0;for(let i=0;i<256;i++)tot+=hist[i];
   let lo=0;for(let i=0;i<256;i++){acc+=hist[i];if(acc>=tot*.004){lo=i/255;break}}
-  lo=clamp(lo,.02,.5);const hi=.94;
-  for(let i=0;i<d.length;i+=4){
-    let r=clamp((d[i]/255-lo)/(hi-lo),0,1),g=clamp((d[i+1]/255-lo)/(hi-lo),0,1),b=clamp((d[i+2]/255-lo)/(hi-lo),0,1);
-    const l=.299*r+.587*g+.114*b;
-    if(f==='bw'){const v=sstep(.35,.62,l)*255;r=g=b=v}
-    else if(f==='gray'){const v=sstep(.1,.78,l)*255;r=g=b=v}
-    else if(f==='color'){const sat=1.3;
-      r=clamp(l+(r-l)*sat,0,1);g=clamp(l+(g-l)*sat,0,1);b=clamp(l+(b-l)*sat,0,1);
-      r=sstep(.04,.85,r)*255;g=sstep(.04,.85,g)*255;b=sstep(.04,.85,b)*255}
-    else{ // Mágico: papel blanco, texto negro nítido, conserva el color de sellos y firmas
-      const m=Math.min(r,g,b),sat=clamp(l-m,0,1);
-      const v=sstep(.1,.78,l);
-      const k=clamp(sat*4,0,1); // zonas con color real (sello/firma azul) se conservan
-      r=((1-k)*v+k*sstep(.06,.85,r))*255;g=((1-k)*v+k*sstep(.06,.85,g))*255;b=((1-k)*v+k*sstep(.06,.85,b))*255}
+  lo=clamp(lo,.02,.5);const hi=.94,rg=1/(hi-lo);
+  const L=new Float32Array(n);
+  for(let i=0,p=0;p<n;i+=4,p++){
+    const r=clamp((d[i]/255-lo)*rg,0,1),g=clamp((d[i+1]/255-lo)*rg,0,1),b=clamp((d[i+2]/255-lo)*rg,0,1);
+    d[i]=r*255;d[i+1]=g*255;d[i+2]=b*255;L[p]=.299*r+.587*g+.114*b;
+  }
+  // 3) realce local (máscara de enfoque): recupera el texto borroso del móvil
+  const rr=clamp(Math.round(Math.max(w,h)/1000),1,3);
+  const B=boxBlur(boxBlur(L,w,h,rr),w,h,rr);
+  const amt=f==='bw'?2.6:2.0;
+  // 4) curva final: papel blanco, texto negro, color solo donde hay tinta de color
+  for(let i=0,p=0;p<n;i+=4,p++){
+    const l0=L[p],l=l0+amt*(l0-B[p]);
+    let r=d[i]/255,g=d[i+1]/255,b=d[i+2]/255;
+    if(f==='bw'){const v=sstep(.3,.52,l)*255;r=g=b=v}
+    else if(f==='gray'){const v=sstep(.16,.74,l)*255;r=g=b=v}
+    else{
+      const v=sstep(.16,.74,l),mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+      const k=f==='color'?1:clamp((mx-mn-.12)*4,0,1); // Mágico: solo tinta con color real
+      const sc=v/Math.max(l0,.05);
+      let cr=clamp(r*sc,0,1),cg=clamp(g*sc,0,1),cb=clamp(b*sc,0,1);
+      if(f==='color'){const lu=.299*cr+.587*cg+.114*cb;cr=clamp(lu+(cr-lu)*1.25,0,1);cg=clamp(lu+(cg-lu)*1.25,0,1);cb=clamp(lu+(cb-lu)*1.25,0,1)}
+      r=((1-k)*v+k*cr)*255;g=((1-k)*v+k*cg)*255;b=((1-k)*v+k*cb)*255;
+    }
     d[i]=r;d[i+1]=g;d[i+2]=b;
   }
-  sharpen(id,f==='bw'?.3:.6);
   ox.putImageData(id,0,0);return out;
 }
 function sharpen(id,a){
@@ -451,6 +460,7 @@ function closeCamera(){liveOn=false;if(stream){stream.getTracks().forEach(t=>t.s
 $('#btnScan').onclick=openCamera;
 $('#camCancel').onclick=()=>{closeCamera();fromCam=false;show('home')};
 $('#camDone').onclick=()=>{closeCamera();fromCam=false;show('home')};
+$('#hdBtn').onclick=()=>{closeCamera();fromCam=false;$('#fileCam').click()};
 $('#camImport').onclick=()=>{closeCamera();fromCam=false;$('#file').click()};
 async function grabFrame(){ // foto a máxima resolución del sensor; si no se puede, un cuadro del video
   try{
@@ -697,7 +707,7 @@ function renderHist(){
   try{sel.value=localStorage.getItem('escanea_filtro')||'doc'}catch(e){}if(!sel.value)sel.value='doc';
   sel.onchange=()=>{try{localStorage.setItem('escanea_filtro',sel.value)}catch(e){}}})();
 /* ---------- inicio ---------- */
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js').catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!window._rl){window._rl=1;if(!$('#cam').classList.contains('active')&&!$('#edit').classList.contains('active')&&!$('#filt').classList.contains('active'))location.reload()}})}
 (async()=>{
   try{
     await DB.open();docs=await DB.all('docs');const all=(await DB.all('pages')).sort((a,b)=>a.order-b.order);
