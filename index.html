@@ -100,7 +100,7 @@ select.pill option{color:#000}
 
 <!-- INICIO -->
 <div id="home" class="view active">
-  <div class="large"><div class="topRow"><h1>Escanea todo <small id="ver" style="font-size:12px;color:var(--mute);font-weight:500">v12</small></h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
+  <div class="large"><div class="topRow"><h1>Escanea todo <small id="ver" style="font-size:12px;color:var(--mute);font-weight:500">v13</small></h1><div class="topBtns"><button class="chip" id="btnHist">Historial</button><button class="chip" id="btnNew">+ Nuevo</button></div></div><div class="nameBox"><span>✎</span><input id="docName" value="Documento" aria-label="Nombre del documento" placeholder="Nombre del documento" spellcheck="false" enterkeyhint="done"></div></div>
   <div id="grid"></div>
   <div id="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -166,9 +166,27 @@ select.pill option{color:#000}
 const $=s=>document.querySelector(s);
 const MAXSRC=3600, MAXOUT=2600;
 
+/* ---------- motor de imagen (OpenCV) ---------- */
+let cvReady=false;
+const MODE={doc:'magic',color:'color',gray:'gray',bw:'bw'};
+(function loadCV(){
+  const sc=document.createElement('script');sc.src='lib/scan.js';document.head.appendChild(sc);
+  const s=document.createElement('script');s.async=true;s.src='lib/opencv.js';
+  s.onload=()=>{let n=0;const w=()=>{
+    try{if(window.cv&&typeof cv.Mat==='function'){cvReady=true;const v=$('#ver');if(v)v.title='motor listo';return}}catch(e){}
+    if(window.cv&&!window.cv._hooked){window.cv._hooked=1;try{window.cv.onRuntimeInitialized=()=>{cvReady=true}}catch(e){}}
+    if(n++<600)setTimeout(w,100)};w()};
+  document.head.appendChild(s);
+})();
+function toRGBA(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height);return d}
+function fromRGBA(o){const c=mk(o.w,o.h);c.getContext('2d').putImageData(new ImageData(o.data,o.w,o.h),0,0);return c}
+function cvDetect(c){const d=toRGBA(c),r=Scan.detect(cv,d.data,c.width,c.height);return r?r.quad:null}
+function cvWarp(c,q){const d=toRGBA(c);return fromRGBA(Scan.warp(cv,d.data,c.width,c.height,q,3000))}
+function cvEnhance(c,mode){const d=toRGBA(c);return fromRGBA(Scan.enhance(cv,d.data,c.width,c.height,mode))}
+
 /* ---------- utilidades ---------- */
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)}
-function busy(on){$('#busy').classList.toggle('on',on)}
+function busy(on,msg){$('#busy').textContent=msg||'Procesando…';$('#busy').classList.toggle('on',on)}
 const tick=()=>new Promise(r=>setTimeout(r,20));
 function show(id){document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===id))}
 function mk(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
@@ -555,7 +573,15 @@ function afterFlow(){
 /* ---------- flujo: recorte ---------- */
 let srcC=null,corners=[],scale=1,editIdx=-1,drag=-1;
 const ec=$('#editCanvas');
-function startEdit(c,idx){srcC=c;editIdx=idx;corners=detect(c);show('edit');requestAnimationFrame(layoutEdit)}
+async function autoCorners(c){
+  if(cvReady&&window.Scan){busy(true,'Detectando bordes…');await tick();
+    try{const q=cvDetect(c);busy(false);if(q)return q}catch(e){busy(false)}}
+  return detect(c);
+}
+async function startEdit(c,idx){
+  srcC=c;editIdx=idx;corners=insetCorners(c.width,c.height,.03);show('edit');requestAnimationFrame(layoutEdit);
+  corners=await autoCorners(c);if(srcC===c)drawEdit();
+}
 function layoutEdit(){
   if(!srcC)return;
   const st=$('#editStage').getBoundingClientRect(),aw=st.width-24,ah=st.height-24;
@@ -584,7 +610,7 @@ ec.onpointermove=e=>{
   corners[drag]={x:clamp(p.x/scale,0,srcC.width),y:clamp(p.y/scale,0,srcC.height)};drawEdit();
 };
 ec.onpointerup=ec.onpointercancel=()=>{drag=-1};
-$('#btnAuto').onclick=()=>{corners=detect(srcC);drawEdit()};
+$('#btnAuto').onclick=async()=>{corners=await autoCorners(srcC);drawEdit()};
 $('#btnFull').onclick=()=>{corners=insetCorners(srcC.width,srcC.height,0);drawEdit()};
 $('#editCancel').onclick=()=>{srcC=null;afterFlow()};
 window.addEventListener('resize',()=>{if($('#edit').classList.contains('active'))layoutEdit();if($('#filt').classList.contains('active'))drawPrev()});
@@ -594,7 +620,7 @@ let baseC=null,bgData=null,curFilter='doc',resultC=null;
 $('#editNext').onclick=async()=>{
   busy(true);await tick();
   try{
-    baseC=warp(srcC,corners);bgData=null;
+    baseC=(cvReady&&window.Scan)?cvWarp(srcC,corners):warp(srcC,corners);bgData=null;
     if(editIdx<0){ // página nueva: se guarda directo y se sigue escaneando
       curFilter=$('#defFilter').value;await runFilter();
       const blob=await new Promise(r=>resultC.toBlob(r,'image/jpeg',.93));
@@ -612,7 +638,9 @@ function buildChips(){
     b.onclick=async()=>{curFilter=k;buildChips();busy(true);await tick();await runFilter();drawPrev();busy(false)};c.appendChild(b)});
 }
 async function runFilter(){
-  if(curFilter!=='orig'&&!bgData)bgData=estimateBg(baseC);
+  if(curFilter==='orig'){resultC=applyFilter(baseC,null,'orig');return}
+  if(cvReady&&window.Scan){resultC=cvEnhance(baseC,MODE[curFilter]||'magic');return}
+  if(!bgData)bgData=estimateBg(baseC);
   resultC=applyFilter(baseC,bgData,curFilter);
 }
 function drawPrev(){
