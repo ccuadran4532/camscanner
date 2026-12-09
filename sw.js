@@ -1,5 +1,5 @@
 // Service worker: instalable y funciona sin internet.
-const CACHE="escanea-todo-v13";
+const CACHE="escanea-todo-v14";
 const ARCHIVOS=["./","./index.html","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./lib/scan.js"];
 const GRANDES=["./lib/opencv.js"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ARCHIVOS).then(()=>Promise.allSettled(GRANDES.map(u=>c.add(u))))).then(()=>self.skipWaiting()))});
